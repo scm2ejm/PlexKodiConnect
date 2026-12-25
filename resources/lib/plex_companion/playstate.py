@@ -165,7 +165,7 @@ class PlaystateMgr(backgroundthread.KillableThread):
             for subscriber in self.subscribers.values():
                 subscriber.send_timeline(message, state)
 
-    def pms_timeline_per_player(self, playerid, message):
+    def pms_timeline_per_player(self, playerid, message, item):
         """
         Sending the "normal", non-Companion playstate to the PMS works a bit
         differently
@@ -175,6 +175,14 @@ class PlaystateMgr(backgroundthread.KillableThread):
         if message[playerid].attrib.get('state') != 'stopped':
             params = proxy_params()
             params.update(message[playerid].attrib)
+            if item and 'time' in params:
+                # Companion devices seek within the current file, the PMS wants
+                # the position within the entire video
+                time, duration = item.add_previous_parts(
+                    int(params['time']) / 1000.0,
+                    int(params['duration']) / 1000.0)
+                params['time'] = str(int(round(time * 1000)))
+                params['duration'] = str(int(round(duration * 1000)))
             self.last_pms_msg[playerid] = params
         else:
             self.last_pms_msg[playerid].update({'state': 'stopped'})
@@ -193,11 +201,11 @@ class PlaystateMgr(backgroundthread.KillableThread):
         if not req.ok:
             log_error(log.error, 'Failed reporting playback progress', req)
 
-    def pms_timeline(self, players, message):
+    def pms_timeline(self, players, message, item=None):
         players = players if players else \
             {0: {'playerid': 0}, 1: {'playerid': 1}, 2: {'playerid': 2}}
         for player in players.values():
-            self.pms_timeline_per_player(player['playerid'], message)
+            self.pms_timeline_per_player(player['playerid'], message, item)
 
     def wait_while_suspended(self):
         should_shutdown = super().wait_while_suspended()
@@ -220,6 +228,7 @@ class PlaystateMgr(backgroundthread.KillableThread):
 
     def _run(self):
         signaled_playback_stop = True
+        playing = None
         self._start_webserver()
         self.gdm.start()
         last_check = timing.unix_timestamp()
@@ -264,12 +273,18 @@ class PlaystateMgr(backgroundthread.KillableThread):
                 continue
             else:
                 # Update the playstate info, such as playback progress
+                item = app.PLAYSTATE.item
+                # Is Kodi playing it already or still the previous part?
+                started = any(
+                    app.PLAYSTATE.player_states[x['playerid']].get('item') is item
+                    for x in players.values())
                 update_player_info(players)
                 try:
                     message = timeline(players)
                 except (TypeError, IndexError):
                     # We haven't had a chance to set the kodi_stream_index for
                     # the currently playing item. Just skip for now
+                    playing = None
                     self.sleep(1)
                     continue
                 else:
@@ -281,8 +296,15 @@ class PlaystateMgr(backgroundthread.KillableThread):
                     else:
                         continue
                     signaled_playback_stop = False
+                was_playing, playing = playing, item if started else None
+                if item and item.part_durations() and \
+                        not (app.PLAYSTATE.item is playing is was_playing):
+                    # The next part is about to start or has just started. Kodi
+                    # might still give us the position within the previous one
+                    self.sleep(1)
+                    continue
             # Send the playback progress info to the PMS
-            self.pms_timeline(players, message)
+            self.pms_timeline(players, message, item)
             # Send the info to all Companion devices via the PMS
             self.companion_timeline(message)
             self.sleep(1)
