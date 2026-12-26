@@ -284,6 +284,7 @@ class PlaystateMgr(backgroundthread.KillableThread):
                 except (TypeError, IndexError):
                     # We haven't had a chance to set the kodi_stream_index for
                     # the currently playing item. Just skip for now
+                    playing = None
                     self.sleep(1)
                     continue
                 else:
