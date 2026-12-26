@@ -460,6 +460,9 @@ def get_subtitle_enabled(playerid):
         'properties': ['subtitleenabled', ]})['result']['subtitleenabled']
 
 
+_TEST = 0
+
+
 def get_player_props(playerid):
     """
     Returns a dict for the active Kodi player with the following values:
@@ -474,7 +477,7 @@ def get_player_props(playerid):
         'playlistid'    [int] the Kodi playlist id (or -1)
     }
     """
-    return JsonRPC('Player.GetProperties').execute({
+    ret = JsonRPC('Player.GetProperties').execute({
         'playerid': playerid,
         'properties': ['type',
                        'time',
@@ -488,6 +491,14 @@ def get_player_props(playerid):
                        'currentaudiostream',
                        'subtitleenabled',
                        'currentsubtitle']})['result']
+    # TEST ONLY: the 25th answer is the one that Kodi gives while no audio stream is open
+    global _TEST
+    _TEST += 1
+    if _TEST == 25:
+        ret['currentaudiostream'].pop('index')
+        import xbmc
+        xbmc.log('TESTONLY answer without the audio index', xbmc.LOGINFO)
+    return ret
 
 
 def get_position(playerid):
