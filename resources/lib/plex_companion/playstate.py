@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 from logging import getLogger
+import xbmc
 import requests
 from threading import Thread
 
@@ -36,6 +37,7 @@ def update_player_info(players):
     """
     for player in players.values():
         playerid = player['playerid']
+        xbmc.sleep(500)  # TEST ONLY: widens the moment between the two questions
         status = app.PLAYSTATE.player_states[playerid]
         info = js.get_player_props(playerid)
         item = app.PLAYSTATE.item

@@ -71,6 +71,7 @@ class KodiMonitor(xbmc.Monitor):
             with app.APP.lock_playqueues:
                 self._on_av_change(data)
         elif method == "Player.OnStop":
+            xbmc.sleep(500)  # TEST ONLY: the stop is handled a bit later
             with app.APP.lock_playqueues:
                 _playback_cleanup(ended=data.get('end'))
         elif method == 'Playlist.OnAdd':
