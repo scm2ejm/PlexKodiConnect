@@ -1129,9 +1129,11 @@ def playback_decision(path, media, part, playmethod, video=True, args=None):
         url = '{server}/music/:/transcode/universal/decision'
     LOG.debug('Asking the PMS if we can play this video with settings: %s',
               arguments)
-    return DU().downloadUrl(utils.extend_url(url, arguments),
+    result = DU().downloadUrl(utils.extend_url(url, arguments),
                             headerOptions=v.STREAMING_HEADERS,
                             reraise=True)
+    import time; time.sleep(1.2)  # test only: a PMS that answers late
+    return result
 
 
 def change_subtitle(plex_stream_id, part_id):

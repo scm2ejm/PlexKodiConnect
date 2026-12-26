@@ -253,6 +253,7 @@ class PlaystateMgr(backgroundthread.KillableThread):
                 self.sleep(1)
                 continue
             elif not players:
+                import time; time.sleep(.3)  # test only: the thread is held up here
                 # Playback has just stopped, need to tell Plex
                 self.send_stop()
                 signaled_playback_stop = True
