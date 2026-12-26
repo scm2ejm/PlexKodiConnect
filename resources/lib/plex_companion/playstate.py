@@ -254,6 +254,7 @@ class PlaystateMgr(backgroundthread.KillableThread):
                 self.sleep(1)
                 continue
             elif not players:
+                import time; time.sleep(.3)  # test only: the thread is held up here
                 with app.APP.lock_playqueues:
                     if js.get_players():
                         # Kodi started the next item in the meantime
