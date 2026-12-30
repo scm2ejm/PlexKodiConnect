@@ -310,6 +310,21 @@ class KodiMonitor(xbmc.Monitor):
                             initialize = True
                 else:
                     initialize = False
+        replaced = app.PLAYSTATE.replaced
+        if playerid == v.KODI_VIDEO_PLAYER_ID and replaced and not replaced['recorded']:
+            _close_skip_markers_dialog()
+            if initialize:
+                # The user cancelled the video we handed to Kodi and went on
+                # with the last one for some time
+                app.PLAYSTATE.replaced = None
+            else:
+                _record_playstate(replaced, ended=False)
+                replaced['recorded'] = True
+            status = copy.deepcopy(app.PLAYSTATE.template)
+            app.PLAYSTATE.player_states[playerid] = status
+            # Kodi might still return the values of the replaced video
+            info['time'] = timing.millis_to_kodi_time(0)
+            info['totaltime'] = timing.millis_to_kodi_time(0)
         if initialize:
             LOG.debug('Need to initialize Plex and PKC playqueue')
             if not kodi_id or not kodi_type or not path:
@@ -408,6 +423,12 @@ class KodiMonitor(xbmc.Monitor):
         pass
 
 
+def _close_skip_markers_dialog():
+    if app.APP.skip_markers_dialog:
+        app.APP.skip_markers_dialog.close()
+        app.APP.skip_markers_dialog = None
+
+
 def _playback_cleanup(ended=False):
     """
     PKC cleanup after playback ends/is stopped. Pass ended=True if Kodi
@@ -416,9 +437,7 @@ def _playback_cleanup(ended=False):
     """
     LOG.debug('playback_cleanup called. Active players: %s',
               app.PLAYSTATE.active_players)
-    if app.APP.skip_markers_dialog:
-        app.APP.skip_markers_dialog.close()
-        app.APP.skip_markers_dialog = None
+    _close_skip_markers_dialog()
     # We might have saved a transient token from a user flinging media via
     # Companion (if we could not use the playqueue to store the token)
     app.CONN.plex_transient_token = None
@@ -440,7 +459,10 @@ def _playback_cleanup(ended=False):
     # As all playback has halted, reset the players that have been active
     app.PLAYSTATE.active_players = set()
     app.PLAYSTATE.item = None
-    utils.delete_temporary_subtitles()
+    if not app.PLAYSTATE.replaced:
+        # Else, these are already the ones of the next video
+        utils.delete_temporary_subtitles()
+    app.PLAYSTATE.replaced = None
     LOG.debug('Finished PKC playback cleanup')
 
 
@@ -450,6 +472,9 @@ def _record_playstate(status, ended):
         return
     if status['plex_type'] not in v.PLEX_VIDEOTYPES:
         LOG.debug('Not messing with non-video entries')
+        return
+    if not (status['external_player'] or timing.kodi_time_to_millis(status['totaltime'])):
+        LOG.debug('Stopped before we got a position: keep the resume point')
         return
     with PlexDB(lock=False) as plexdb:
         db_item = plexdb.item_by_id(status['plex_id'], status['plex_type'])
@@ -471,7 +496,7 @@ def _record_playstate(status, ended):
                               totaltime,
                               playcount,
                               last_played)
-    if reload_skin:
+    if reload_skin and not xbmc.getCondVisibility('Player.HasVideo'):
         xbmc.executebuiltin('ReloadSkin()')
     else:
         xbmc.executebuiltin('Container.Refresh')
@@ -685,6 +710,10 @@ def _videolibrary_onupdate(data):
                 for status in app.PLAYSTATE.player_states.values()):
         # Kodi went on to the next item: PLAYSTATE.item is already the next
         # one, the player's state is still the one of the item just left
+        return
+    replaced = app.PLAYSTATE.replaced
+    if replaced and (kodi_id, kodi_type) == (replaced['kodi_id'], replaced['kodi_type']):
+        # Same thing. We are about to tell the PMS where playback stopped
         return
     # Send notification to the server.
     with PlexDB(lock=False) as plexdb:

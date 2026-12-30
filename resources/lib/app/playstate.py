@@ -55,6 +55,10 @@ class PlayState(object):
         # Currently playing PKC item, a PlaylistItem()
         self.item = None
 
+        # State of the video Kodi replaces with the next one without stopping it
+        # - until we told the PMS. 'recorded': did we save it to the Kodi DB?
+        self.replaced = None
+
         # Was the playback initiated by the user using the Kodi context menu?
         self.context_menu_play = False
         # Set by context menu - shall we force-transcode the next playing item?

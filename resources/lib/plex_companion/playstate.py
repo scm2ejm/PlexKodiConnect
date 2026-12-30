@@ -195,10 +195,34 @@ class PlaystateMgr(backgroundthread.KillableThread):
                     int(params['duration']) / 1000.0)
                 params['time'] = str(int(round(time * 1000)))
                 params['duration'] = str(int(round(duration * 1000)))
+            self._stop_replaced_video(playerid, params)
             self.last_pms_msg[playerid] = params
         else:
             self.last_pms_msg[playerid].update({'state': 'stopped'})
             params = self.last_pms_msg[playerid]
+        self._send_pms_timeline(url, params)
+
+    def _stop_replaced_video(self, playerid, params):
+        """
+        Tells the PMS where playback stopped if Kodi replaced the last video
+        """
+        status = app.PLAYSTATE.replaced
+        if not status or str(status['plex_id']) == params.get('ratingKey'):
+            return
+        last = self.last_pms_msg[playerid]
+        if last.get('state') != 'stopped' and last.get('ratingKey') != params.get('ratingKey'):
+            if last.get('ratingKey') == str(status['plex_id']):
+                time, _ = status['item'].add_previous_parts(
+                    timing.kodi_time_to_millis(status['time']) / 1000.0,
+                    timing.kodi_time_to_millis(status['totaltime']) / 1000.0)
+                last['time'] = str(int(round(time * 1000)))
+            last['state'] = 'stopped'
+            self._send_pms_timeline(f'{app.CONN.server}/:/timeline', last)
+        if app.PLAYSTATE.replaced is status:
+            # Else, the user has already picked the next video
+            app.PLAYSTATE.replaced = None
+
+    def _send_pms_timeline(self, url, params):
         # Tell the PMS about our playstate progress
         try:
             req = communicate(self.s.get,

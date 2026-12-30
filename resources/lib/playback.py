@@ -17,7 +17,7 @@ from . import playlist_func as PL
 from . import json_rpc as js
 from . import variables as v
 from . import utils
-from . import transfer
+from . import transfer, timing
 from . import playback_decision, app
 from . import exceptions
 
@@ -27,6 +27,8 @@ LOG = getLogger('PLEX.playback')
 RESOLVE = True
 TRY_TO_SEEK_FOR = 300  # =300 seconds
 IGNORE_SECONDS_AT_START = 15
+# The PMS ends its session for these once we report that a video stopped
+PMS_SESSION = (v.PLAYBACK_METHOD_DIRECT_STREAM, v.PLAYBACK_METHOD_TRANSCODE)
 ###############################################################################
 
 
@@ -129,6 +131,9 @@ def _playback_triage(plex_id, plex_type, path, resolve, resume):
                 LOG.debug('Received new plex_id %s, expected %s',
                           plex_id, item.plex_id)
                 initiate = True
+            elif app.PLAYSTATE.replaced and not app.PLAYSTATE.replaced['recorded']:
+                LOG.debug('Kodi did not play the item the last time')
+                initiate = True
             else:
                 initiate = False
         if initiate:
@@ -177,14 +182,19 @@ def _playback_init(plex_id, plex_type, playqueue, pos, resume):
     Playback setup if Kodi starts playing an item for the first time.
     """
     LOG.debug('Initializing PKC playback')
-    # Stop playback so we don't get an error message that the last item of the
-    # queue failed to play
-    app.APP.player.stop()
     xml = PF.GetPlexMetadata(plex_id, reraise=True)
     if xml in (None, 401):
         LOG.error('Could not get a PMS xml for plex id %s', plex_id)
+        app.APP.player.stop()
         _ensure_resolve(abort=True)
         return
+    if (_is_single_video(xml[0], plex_id, plex_type, playqueue, resume) and
+            _play_single_video(plex_id, playqueue)):
+        return
+    app.PLAYSTATE.replaced = None
+    # Stop playback so we don't get an error message that the last item of the
+    # queue failed to play
+    app.APP.player.stop()
     if (xbmc.getCondVisibility('Window.IsVisible(Home.xml)') and
             plex_type in v.PLEX_VIDEOTYPES and
             playqueue.kodi_pl.size() > 1):
@@ -266,6 +276,75 @@ def _playback_init(plex_id, plex_type, playqueue, pos, resume):
     # plugin://pkc will be lost; Kodi will try to startup playback for an empty
     # path: log entry is "CGUIWindowVideoBase::OnPlayMedia <missing path>"
     thread.start()
+
+
+def _is_single_video(xml, plex_id, plex_type, playqueue, resume):
+    """
+    Returns True if there is nothing to add to the Kodi playqueue (trailers,
+    other parts) and we can thus hand the video directly to Kodi
+    """
+    if not RESOLVE or plex_type not in (v.PLEX_TYPE_MOVIE, v.PLEX_TYPE_EPISODE):
+        return False
+    if playqueue is not app.PLAYQUEUES.video or playqueue.kodi_pl.size() > 1:
+        return False
+    if len(xml.findall('./Media/Part')) != 1:
+        # Several parts or versions
+        return False
+    if (not resume and plex_type == v.PLEX_TYPE_MOVIE and
+            utils.settings('enableCinema') == "true"):
+        return False
+    status = app.PLAYSTATE.player_states[v.KODI_VIDEO_PLAYER_ID]
+    # Kodi has not saved the current position of a video that is still playing
+    # and always stops music first
+    return (not app.PLAYSTATE.force_transcode and
+            status['plex_id'] != plex_id and
+            status['playmethod'] not in PMS_SESSION and
+            not xbmc.getCondVisibility('Player.HasAudio'))
+
+
+def _play_single_video(plex_id, playqueue):
+    """
+    Resolves the path Kodi is waiting for. Kodi keeps playing the current video
+    until then, stays in its display mode and starts at the resume point itself
+
+    Returns False if this is not possible after all
+    """
+    status = app.PLAYSTATE.player_states[v.KODI_VIDEO_PLAYER_ID]
+    if status['plex_id']:
+        utils.delete_temporary_subtitles()
+        if status['speed'] == 0:
+            # Kodi unpauses as soon as it is asked to play something else
+            js.pause()
+    try:
+        item = PL.init_plex_playqueue(playqueue, plex_id=plex_id)
+    except exceptions.PlaylistError:
+        LOG.error('Could not get a playqueue for plex id %s', plex_id)
+        return False
+    playback_decision.set_pkc_playmethod(item.api, item)
+    if item.playmethod in PMS_SESSION:
+        return False
+    return _conclude_playback(playqueue, 0, single_video=True)
+
+
+def _leave_current_video():
+    """
+    Kodi won't tell us that the current video stopped if it opens the next one
+    right away. Remember where the user left it
+    """
+    status = app.PLAYSTATE.player_states[v.KODI_VIDEO_PLAYER_ID]
+    app.PLAYSTATE.replaced = None
+    if not status['plex_id']:
+        return
+    try:
+        info = js.get_player_props(v.KODI_VIDEO_PLAYER_ID)
+    except (KeyError, IndexError, TypeError):
+        # Not playing anymore
+        return
+    status = dict(status, recorded=False)
+    if timing.kodi_time_to_millis(info['totaltime']):
+        status['time'], status['totaltime'] = info['time'], info['totaltime']
+    app.CONN.plex_transient_token = None
+    app.PLAYSTATE.replaced = status
 
 
 def _ensure_resolve(abort=False):
@@ -447,7 +526,7 @@ def _use_kodi_db_offset(plex_id, plex_type, plex_offset):
         return plex_offset
 
 
-def _conclude_playback(playqueue, pos):
+def _conclude_playback(playqueue, pos, single_video=False):
     """
     ONLY if actually being played (e.g. at 5th position of a playqueue).
 
@@ -461,6 +540,9 @@ def _conclude_playback(playqueue, pos):
         Init Kodi Playback (depending on situation):
             start playback
             return PKC listitem attached to result
+
+    Pass single_video=True if Kodi might still be playing another video and
+    item.playmethod has just been set. Returns False if we need to stop first
     """
     LOG.debug('Concluding playback for playqueue position %s', pos)
     item = playqueue.items[pos]
@@ -470,12 +552,15 @@ def _conclude_playback(playqueue, pos):
         _ensure_resolve()
         return
     item.api.part = item.part or 0
-    playback_decision.set_pkc_playmethod(item.api, item)
+    if not single_video:
+        playback_decision.set_pkc_playmethod(item.api, item)
     if not playback_decision.audio_subtitle_prefs(item.api, item):
         LOG.info('Did not set audio subtitle prefs, aborting silently')
         _ensure_resolve()
         return
     playback_decision.set_playurl(item.api, item)
+    if single_video and (not item.file or item.playmethod in PMS_SESSION):
+        return False
     if not item.file:
         LOG.info('Did not get a playurl, aborting playback silently')
         _ensure_resolve()
@@ -489,10 +574,14 @@ def _conclude_playback(playqueue, pos):
         listitem.setProperty('ForceResolvePlugin', 'true')
     if item.playmethod != v.PLAYBACK_METHOD_DIRECT_PATH:
         listitem.setSubtitles(item.api.cache_external_subs())
-    # Persist the current PlaylistItem so we can fall back to PMS on failure
-    app.PLAYSTATE.item = item
+    if single_video:
+        _leave_current_video()
+    if not single_video or not app.PLAYSTATE.replaced:
+        # Persist the current PlaylistItem so we can fall back to PMS on failure
+        app.PLAYSTATE.item = item
     transfer.send(listitem)
     LOG.debug('Done concluding playback')
+    return True
 
 
 def process_indirect(key, offset, resolve=True):

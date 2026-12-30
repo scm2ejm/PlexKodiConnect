@@ -114,6 +114,10 @@ def timeline_dict(playerid, typus):
                 'type': typus,
                 'state': 'stopped'
             }
+        if app.PLAYSTATE.replaced and not app.PLAYSTATE.replaced['recorded']:
+            # Kodi has not started the next video yet - the user might even
+            # have cancelled it
+            item = info['item'] or item
         if typus == v.PLEX_PLAYLIST_TYPE_VIDEO and not item.streams_initialized:
             # Not ready yet to send updates
             raise TypeError()
@@ -157,7 +161,7 @@ def timeline_dict(playerid, typus):
             answ['playQueueID'] = str(playqueue.id)
             answ['playQueueVersion'] = str(playqueue.version)
             answ['playQueueItemID'] = str(item.id)
-        if playqueue.items[position].guid:
+        if item.guid:
             answ['guid'] = item.guid
         # Temp. token set?
         if app.CONN.plex_transient_token:
