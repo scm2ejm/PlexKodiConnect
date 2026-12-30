@@ -270,6 +270,12 @@ class KodiMonitor(xbmc.Monitor):
             pos = info['position'] if info['position'] != -1 else 0
             LOG.debug('Detected position %s for %s', pos, playqueue)
         status = app.PLAYSTATE.player_states[playerid]
+        if playerid == v.KODI_VIDEO_PLAYER_ID and app.PLAYSTATE.replaced:
+            _record_playstate(app.PLAYSTATE.replaced, ended=False)
+            app.PLAYSTATE.replaced = None
+            # Kodi might still return the values of the replaced video
+            info['time'] = timing.millis_to_kodi_time(0)
+            info['totaltime'] = timing.millis_to_kodi_time(0)
         try:
             item = playqueue.items[pos]
             LOG.debug('PKC playqueue item is: %s', item)
@@ -440,6 +446,7 @@ def _playback_cleanup(ended=False):
     # As all playback has halted, reset the players that have been active
     app.PLAYSTATE.active_players = set()
     app.PLAYSTATE.item = None
+    app.PLAYSTATE.replaced = None
     utils.delete_temporary_subtitles()
     LOG.debug('Finished PKC playback cleanup')
 
