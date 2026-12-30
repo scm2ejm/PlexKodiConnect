@@ -464,6 +464,9 @@ def _record_playstate(status, ended):
     if status['plex_type'] not in v.PLEX_VIDEOTYPES:
         LOG.debug('Not messing with non-video entries')
         return
+    if not (status['external_player'] or timing.kodi_time_to_millis(status['totaltime'])):
+        LOG.debug('Stopped before we got a position: keep the resume point')
+        return
     with PlexDB(lock=False) as plexdb:
         db_item = plexdb.item_by_id(status['plex_id'], status['plex_type'])
     if not db_item:
