@@ -57,6 +57,8 @@ class PlayState(object):
 
         # State of the video Kodi replaces with the next one without stopping it
         self.replaced = None
+        # Unix timestamp of when Kodi did so
+        self.replaced_at = None
 
         # Was the playback initiated by the user using the Kodi context menu?
         self.context_menu_play = False

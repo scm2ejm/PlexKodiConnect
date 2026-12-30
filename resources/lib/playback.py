@@ -314,30 +314,29 @@ def _play_single_video(plex_id, playqueue):
     if item.playmethod == v.PLAYBACK_METHOD_TRANSCODE:
         # The PMS would end the new session once the current video stops
         return False
+    if status['plex_id']:
+        _leave_current_video(status)
     _conclude_playback(playqueue, 0, decided=True)
     return True
 
 
-def _keep_replaced_video(item):
+def _leave_current_video(status):
     """
-    Kodi does not tell us that a video stopped if it opens the next one right
-    away. Remember where the user left it, kodimonitor.py will take care of it
+    Kodi won't tell us that the current video stopped if it opens the next one
+    right away. Remember where the user left it
     """
-    app.PLAYSTATE.replaced = None
-    status = app.PLAYSTATE.player_states[v.KODI_VIDEO_PLAYER_ID]
-    if not status['plex_id'] or status['plex_id'] == item.plex_id:
-        return
-    if v.PLAYBACK_METHOD_TRANSCODE in (status['playmethod'], item.playmethod):
-        return
+    app.CONN.plex_transient_token = None
+    utils.delete_temporary_subtitles()
+    status = dict(status)
     try:
         info = js.get_player_props(v.KODI_VIDEO_PLAYER_ID)
     except (KeyError, IndexError, TypeError):
         # Not playing anymore
         return
-    status = dict(status)
     if timing.kodi_time_to_millis(info['totaltime']):
         status['time'], status['totaltime'] = info['time'], info['totaltime']
     app.PLAYSTATE.replaced = status
+    app.PLAYSTATE.replaced_at = None
 
 
 def _ensure_resolve(abort=False):
@@ -564,7 +563,6 @@ def _conclude_playback(playqueue, pos, decided=False):
         listitem.setProperty('ForceResolvePlugin', 'true')
     if item.playmethod != v.PLAYBACK_METHOD_DIRECT_PATH:
         listitem.setSubtitles(item.api.cache_external_subs())
-    _keep_replaced_video(item)
     # Persist the current PlaylistItem so we can fall back to PMS on failure
     app.PLAYSTATE.item = item
     transfer.send(listitem)
