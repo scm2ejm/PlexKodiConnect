@@ -172,6 +172,11 @@ def _playlist_playback(plex_id):
     _conclude_playback(playqueue, pos=0)
 
 
+def NOSTOP():
+    import os
+    return os.path.exists('/tmp/pkc-nostop')
+
+
 def _playback_init(plex_id, plex_type, playqueue, pos, resume):
     """
     Playback setup if Kodi starts playing an item for the first time.
@@ -179,7 +184,8 @@ def _playback_init(plex_id, plex_type, playqueue, pos, resume):
     LOG.debug('Initializing PKC playback')
     # Stop playback so we don't get an error message that the last item of the
     # queue failed to play
-    app.APP.player.stop()
+    if not NOSTOP():
+        app.APP.player.stop()
     xml = PF.GetPlexMetadata(plex_id, reraise=True)
     if xml in (None, 401):
         LOG.error('Could not get a PMS xml for plex id %s', plex_id)
@@ -251,6 +257,8 @@ def _playback_init(plex_id, plex_type, playqueue, pos, resume):
                                  playqueue.items[pos].plex_type,
                                  playqueue.items[pos].offset) if resume else 0
     pos, offset = _part_for_offset(playqueue, pos, offset)
+    import os
+    playqueue.items[pos].start_at = offset if os.path.exists('/tmp/pkc-startat') else 0
     # New thread to release this one sooner (e.g. harddisk spinning up)
     thread = Thread(target=threaded_playback,
                     args=(playqueue.kodi_pl, pos, offset))
@@ -482,6 +490,10 @@ def _conclude_playback(playqueue, pos):
         return
     listitem = item.api.listitem(listitem=transfer.PKCListItem, resume=False)
     listitem.setPath(item.file)
+    start_at = getattr(item, 'start_at', 0)
+    if start_at:
+        listitem.setProperty('totaltime', str(item.api.runtime()))
+        listitem.setProperty('resumetime', str(start_at))
     if v.KODIVERSION > 20:
         # Have Kodi call us again should the user return to this item. The PMS
         # might otherwise deny access to the file. Kodi 20 does so without
@@ -633,6 +645,18 @@ def threaded_playback(kodi_playlist, startpos, offset):
                 except Exception as exc:
                     LOG.error('Fallback via PMS failed: %s', exc)
             return
+    import os
+    if offset and os.path.exists('/tmp/pkc-startat'):
+        for i in range(100):
+            try:
+                t = app.APP.player.getTime()
+            except RuntimeError:
+                t = 0
+            if t > offset - 10:
+                LOG.info('started at %s, no seek needed (%s)', t, i)
+                return
+            app.APP.monitor.waitForAbort(0.05)
+        LOG.info('direct start did not work, seeking')
     try:
         if offset == 0 and app.APP.player.getTime() < IGNORE_SECONDS_AT_START:
             LOG.debug('Avoiding small jump to the very start of the video')
